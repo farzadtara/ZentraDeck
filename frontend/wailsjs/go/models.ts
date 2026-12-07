@@ -270,7 +270,29 @@ export namespace main {
 	        this.ports = source["ports"];
 	    }
 	}
-	export class FileContentResult {
+	export class DockerImage {
+	    id: string;
+	    repository: string;
+	    tag: string;
+	    reference: string;
+	    size: string;
+	    createdAt: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DockerImage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.repository = source["repository"];
+	        this.tag = source["tag"];
+	        this.reference = source["reference"];
+	        this.size = source["size"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+export class FileContentResult {
 	    success: boolean;
 	    path: string;
 	    content: string;

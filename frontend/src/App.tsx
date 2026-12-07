@@ -73,6 +73,9 @@ import {
   DeleteServer,
   GetDemoServers,
   GetDockerLogs,
+  GetDockerImages,
+  PullDockerImage,
+  RemoveDockerImage,
   GetServerMetrics,
   GetServers,
   GetServiceLogs,
@@ -397,6 +400,14 @@ export default function App() {
   const [serviceSearch, setServiceSearch] = useState('');
   const [serviceFilter, setServiceFilter] = useState<'all' | 'active' | 'failed' | 'inactive'>('all');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [dockerSection, setDockerSection] = useState<'containers' | 'images'>('containers');
+  const [dockerImagesByServer, setDockerImagesByServer] = useState<Record<string, main.DockerImage[]>>({});
+  const [dockerImagesLoadingByServer, setDockerImagesLoadingByServer] = useState<Record<string, boolean>>({});
+  const [dockerImagesErrorByServer, setDockerImagesErrorByServer] = useState<Record<string, string>>({});
+  const [dockerImageInput, setDockerImageInput] = useState('');
+  const [dockerImageSearch, setDockerImageSearch] = useState('');
+  const [dockerImageDateFrom, setDockerImageDateFrom] = useState('');
+  const [dockerImageDateTo, setDockerImageDateTo] = useState('');
 
   const [cmdInput, setCmdInput] = useState('');
   // Server IDs with a quick command in flight. A single global flag made the
@@ -446,6 +457,29 @@ export default function App() {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 3500);
   }, []);
+
+  const loadDockerImages = useCallback(async (serverId: string) => {
+    setDockerImagesLoadingByServer((prev) => ({ ...prev, [serverId]: true }));
+    setDockerImagesErrorByServer((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    try {
+      const images = await GetDockerImages(serverId);
+      setDockerImagesByServer((prev) => ({ ...prev, [serverId]: images || [] }));
+    } catch (err) {
+      setDockerImagesErrorByServer((prev) => ({ ...prev, [serverId]: String(err) }));
+    } finally {
+      setDockerImagesLoadingByServer((prev) => ({ ...prev, [serverId]: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'docker' && selectedServer) {
+      void loadDockerImages(selectedServer.id);
+    }
+  }, [activeTab, selectedServer?.id, loadDockerImages]);
 
   // Auto-fallback from Pro-only tabs when switching to Simple
   useEffect(() => {
@@ -862,6 +896,54 @@ export default function App() {
     }
   };
 
+  const handlePullDockerImage = async () => {
+    if (!selectedServer) return;
+    const imageReference = dockerImageInput.trim();
+    if (!imageReference) {
+      pushToast('error', t.imageReferenceRequired);
+      return;
+    }
+    const serverId = selectedServer.id;
+    setBusyAction('docker-image:pull');
+    try {
+      const res = await PullDockerImage(serverId, imageReference);
+      pushToast(res.success ? 'success' : 'error', res.message);
+      if (res.success) {
+        setDockerImageInput('');
+        await loadDockerImages(serverId);
+      }
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemoveDockerImage = (image: main.DockerImage) => {
+    if (!selectedServer) return;
+    const serverId = selectedServer.id;
+    setConfirmModal({
+      title: t.removeImage,
+      message: `${t.confirmRemoveDockerImage} “${image.reference}”?`,
+      warning: t.removeDockerImageWarning,
+      confirmLabel: t.removeImage,
+      tone: 'danger',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        setBusyAction(`docker-image:remove:${image.id}`);
+        try {
+          const res = await RemoveDockerImage(serverId, image.id, image.reference);
+          pushToast(res.success ? 'success' : 'error', res.message);
+          if (res.success) await loadDockerImages(serverId);
+        } catch (err) {
+          pushToast('error', String(err));
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
   const handleKillProcess = (proc: main.ProcessInfo, force: boolean) => {
     if (!selectedServer) return;
     const srvId = selectedServer.id;
@@ -1041,6 +1123,20 @@ export default function App() {
     return list;
   }, [processes, procSort]);
   const containers = currentMetrics?.containers || [];
+  const dockerImages = selectedServer ? dockerImagesByServer[selectedServer.id] || [] : [];
+  const dockerImagesLoading = selectedServer ? !!dockerImagesLoadingByServer[selectedServer.id] : false;
+  const dockerImagesError = selectedServer ? dockerImagesErrorByServer[selectedServer.id] : undefined;
+  const filteredDockerImages = useMemo(() => {
+    const query = dockerImageSearch.trim().toLocaleLowerCase();
+    return dockerImages.filter((image) => {
+      const searchableName = `${image.reference} ${image.repository} ${image.tag}`.toLocaleLowerCase();
+      if (query && !searchableName.includes(query)) return false;
+      const createdAt = image.createdAt || '';
+      if (dockerImageDateFrom && (!createdAt || createdAt < dockerImageDateFrom)) return false;
+      if (dockerImageDateTo && (!createdAt || createdAt > dockerImageDateTo)) return false;
+      return true;
+    });
+  }, [dockerImages, dockerImageSearch, dockerImageDateFrom, dockerImageDateTo]);
   const openPorts = currentMetrics?.openPorts || [];
 
   const navTabs: { id: ServerTab; label: string; icon: React.ReactNode; badge?: number; proOnly?: boolean }[] = [
@@ -1947,18 +2043,31 @@ export default function App() {
                 </div>
               )}
 
-                            {/* TAB 3: DOCKER CONTAINERS */}
+                            {/* TAB 3: DOCKER */}
               {activeTab === 'docker' && (
                 <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 backdrop-blur-xl">
-                  <div className="mb-4 flex items-center gap-2">
-                    <Box className="h-4 w-4 text-sky-400" />
-                    <h3 className="flex items-center gap-2 text-sm font-semibold text-white">{t.dockerContainers}<HelpTip text={h.docker} /></h3>
-                    <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-slate-400">
-                      {containers.length}
-                    </span>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Box className="h-4 w-4 text-sky-400" />
+                      <h3 className="flex items-center gap-2 text-sm font-semibold text-white">{t.tabDocker}<HelpTip text={h.docker} /></h3>
+                    </div>
+                    <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/60 p-1">
+                      <button
+                        onClick={() => setDockerSection('containers')}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${dockerSection === 'containers' ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-white'}`}
+                      >
+                        {t.tabDockerContainers} <span className="ms-1 text-[10px] opacity-70">{containers.length}</span>
+                      </button>
+                      <button
+                        onClick={() => setDockerSection('images')}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${dockerSection === 'images' ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-white'}`}
+                      >
+                        {t.tabDockerImages} <span className="ms-1 text-[10px] opacity-70">{dockerImages.length}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  {!currentMetrics?.dockerAvailable ? (
+                  {dockerSection === 'containers' && (!currentMetrics?.dockerAvailable ? (
                     <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/50 py-10 text-center">
                       <Box className="mx-auto mb-2 h-8 w-8 text-slate-500" />
                       <p className="text-xs text-slate-400">{t.dockerNotInstalled}</p>
@@ -2061,6 +2170,143 @@ export default function App() {
                         );
                       })}
                     </div>
+                  ))}
+
+                  {dockerSection === 'images' && (
+                    !currentMetrics?.dockerAvailable ? (
+                      <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/50 py-10 text-center">
+                        <Box className="mx-auto mb-2 h-8 w-8 text-slate-500" />
+                        <p className="text-xs text-slate-400">{t.dockerNotInstalled}</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold text-slate-200">{t.dockerImages}</h4>
+                          <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-slate-400">{dockerImages.length}</span>
+                        </div>
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void handlePullDockerImage();
+                          }}
+                          className="flex flex-wrap gap-2"
+                        >
+                          <input
+                            value={dockerImageInput}
+                            onChange={(event) => setDockerImageInput(event.target.value)}
+                            placeholder={t.pullImagePlaceholder}
+                            aria-label={t.pullImagePlaceholder}
+                            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-400/50"
+                          />
+                          <button
+                            type="submit"
+                            disabled={busyAction !== null || !dockerImageInput.trim()}
+                            className="flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {busyAction === 'docker-image:pull' ? t.runningCmd : t.pullImage}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => selectedServer && void loadDockerImages(selectedServer.id)}
+                            disabled={dockerImagesLoading}
+                            className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300 transition hover:bg-white/10 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`h-3.5 w-3.5 ${dockerImagesLoading ? 'animate-spin' : ''}`} />
+                            {t.refreshImages}
+                          </button>
+                        </form>
+
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div className="relative min-w-[220px] flex-1">
+                            <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                            <input
+                              type="search"
+                              value={dockerImageSearch}
+                              onChange={(event) => setDockerImageSearch(event.target.value)}
+                              placeholder={t.searchDockerImages}
+                              aria-label={t.searchDockerImages}
+                              className="w-full rounded-xl border border-white/10 bg-slate-950/70 py-2 ps-9 pe-3 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-400/50"
+                            />
+                          </div>
+                          <label className="flex min-w-[170px] flex-1 flex-col gap-1 text-[10px] text-slate-400">
+                            {t.imageDateFrom}
+                            <input
+                              type="date"
+                              value={dockerImageDateFrom}
+                              max={dockerImageDateTo || undefined}
+                              onChange={(event) => setDockerImageDateFrom(event.target.value)}
+                              className="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-xs text-white outline-none focus:border-sky-400/50"
+                            />
+                          </label>
+                          <label className="flex min-w-[170px] flex-1 flex-col gap-1 text-[10px] text-slate-400">
+                            {t.imageDateTo}
+                            <input
+                              type="date"
+                              value={dockerImageDateTo}
+                              min={dockerImageDateFrom || undefined}
+                              onChange={(event) => setDockerImageDateTo(event.target.value)}
+                              className="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-xs text-white outline-none focus:border-sky-400/50"
+                            />
+                          </label>
+                          {(dockerImageSearch || dockerImageDateFrom || dockerImageDateTo) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDockerImageSearch('');
+                                setDockerImageDateFrom('');
+                                setDockerImageDateTo('');
+                              }}
+                              className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
+                            >
+                              {t.clearImageFilters}
+                            </button>
+                          )}
+                        </div>
+
+                        {dockerImagesError && (
+                          <div className="rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                            {dockerImagesError}
+                          </div>
+                        )}
+                        {dockerImagesLoading && dockerImages.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-slate-400">{t.loadingImages}</p>
+                        ) : dockerImagesError && dockerImages.length === 0 ? null : dockerImages.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-slate-400">{t.noDockerImages}</p>
+                        ) : filteredDockerImages.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-slate-400">{t.noDockerImagesMatch}</p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {filteredDockerImages.map((image) => (
+                              <div
+                                key={`${image.id}:${image.reference}`}
+                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <HardDrive className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                                    <span className="break-all font-mono text-sm font-semibold text-white">{image.reference}</span>
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 ps-5 text-[11px] text-slate-400">
+                                    <span>{t.imageSize}: <strong className="font-mono text-slate-200">{image.size}</strong></span>
+                                    <span>{t.createdDate}: <strong className="font-mono text-slate-200">{image.createdAt || '—'}</strong></span>
+                                    <span className="font-mono text-slate-500">{image.id.slice(0, 19)}</span>
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={() => handleRemoveDockerImage(image)}
+                                  disabled={busyAction !== null}
+                                  className="flex items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  {t.removeImage}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
                   )}
                 </div>
               )}

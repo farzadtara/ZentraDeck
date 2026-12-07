@@ -165,7 +165,7 @@ Edit remote `.env`, `nginx.conf`, or `docker-compose.yml` files safely over SSH 
 ### 12. Fleet Overview, Task Manager, Docker, Upgraded Logs Modal & Ports
 - **Fleet Overview & Health Score (0–100):** Monitor online/offline status, latency, uptime, Docker counts, firewall status, and live CPU/RAM/Network/Storage charts across your entire fleet.
 - **Sortable Live Task Manager:** Pulls and merges top CPU and top RAM processes with localized Linux process descriptions; sort live by CPU %, RAM %, PID, or Command, with `SIGTERM` / `SIGKILL` controls in Pro Mode (PID 1 protected).
-- **Docker, Systemd & Upgraded Logs Modal:** Start, stop, restart, launch container shells, and inspect `docker logs` / `journalctl` output in an upgraded modal with **Auto Line-Wrap**, **Copy All**, **Fullscreen Expansion**, and clean **LTR formatting**.
+- **Docker Images, Containers & Systemd:** Search remote Docker images by name and filter by creation date; pull new image references and remove unused images with confirmation. Start, stop, restart, launch container shells, and inspect `docker logs` / `journalctl` output in an upgraded modal with **Auto Line-Wrap**, **Copy All**, **Fullscreen Expansion**, and clean **LTR formatting**.
 - **Open Ports & Firewall Inspector:** Inspect listening TCP/UDP ports (`ss -tulnp`), bound processes, and **UFW / firewalld** status.
 - **Simple Mode & Pro Mode (Both Free):** Toggle cleanly between everyday essentials and deep operator controls with zero paywalls.
 

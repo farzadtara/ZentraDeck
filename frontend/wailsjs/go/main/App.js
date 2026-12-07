@@ -58,6 +58,10 @@ export function GetDemoServers() {
   return window['go']['main']['App']['GetDemoServers']();
 }
 
+export function GetDockerImages(arg1) {
+  return window['go']['main']['App']['GetDockerImages'](arg1);
+}
+
 export function GetDockerLogs(arg1, arg2) {
   return window['go']['main']['App']['GetDockerLogs'](arg1, arg2);
 }
@@ -122,12 +126,20 @@ export function PickVaultImportFile() {
   return window['go']['main']['App']['PickVaultImportFile']();
 }
 
+export function PullDockerImage(arg1, arg2) {
+  return window['go']['main']['App']['PullDockerImage'](arg1, arg2);
+}
+
 export function QuitApp() {
   return window['go']['main']['App']['QuitApp']();
 }
 
 export function RebootServer(arg1) {
   return window['go']['main']['App']['RebootServer'](arg1);
+}
+
+export function RemoveDockerImage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RemoveDockerImage'](arg1, arg2, arg3);
 }
 
 export function ResizePTY(arg1, arg2, arg3) {

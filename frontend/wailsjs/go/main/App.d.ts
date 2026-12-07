@@ -30,6 +30,8 @@ export function ExportServersSelected(arg1:Array<string>,arg2:string,arg3:string
 
 export function GetDemoServers():Promise<Array<main.ServerConfig>>;
 
+export function GetDockerImages(arg1:string):Promise<Array<main.DockerImage>>;
+
 export function GetDockerLogs(arg1:string,arg2:string):Promise<string>;
 
 export function GetReportExportInfo():Promise<main.ReportExportInfo>;
@@ -62,9 +64,13 @@ export function PickVaultExportPath():Promise<string>;
 
 export function PickVaultImportFile():Promise<string>;
 
+export function PullDockerImage(arg1:string,arg2:string):Promise<main.ActionResult>;
+
 export function QuitApp():Promise<void>;
 
 export function RebootServer(arg1:string):Promise<main.ActionResult>;
+
+export function RemoveDockerImage(arg1:string,arg2:string,arg3:string):Promise<main.ActionResult>;
 
 export function ResizePTY(arg1:string,arg2:number,arg3:number):Promise<void>;
 

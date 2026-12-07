@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,15 @@ type DockerContainer struct {
 	Ports  string `json:"ports"`
 }
 
+type DockerImage struct {
+	ID         string `json:"id"`
+	Repository string `json:"repository"`
+	Tag        string `json:"tag"`
+	Reference  string `json:"reference"`
+	Size       string `json:"size"`
+	CreatedAt  string `json:"createdAt"`
+}
+
 type OpenPort struct {
 	Proto   string `json:"proto"`
 	Address string `json:"address"`
@@ -180,6 +190,7 @@ type demoState struct {
 	services   []ServiceInfo
 	processes  []ProcessInfo
 	containers []DockerContainer
+	images     []DockerImage
 	openPorts  []OpenPort
 	firewall   string
 	uptime     int64
@@ -219,6 +230,7 @@ type App struct {
 
 var validServiceName = regexp.MustCompile(`^[a-zA-Z0-9@._:-]+$`)
 var validContainerID = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+var validDockerImageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 var supportedLanguages = map[string]bool{
 	"en": true, "fa": true, "zh": true, "pt": true, "es": true, "de": true,
@@ -401,6 +413,20 @@ func (a *App) SaveSettings(s AppSettings) (AppSettings, error) {
 	return s, nil
 }
 
+func demoDockerImage(reference, size string, daysAgo int) DockerImage {
+	repository, tag := reference, "latest"
+	if digestAt := strings.IndexByte(reference, '@'); digestAt >= 0 {
+		repository, tag = reference[:digestAt], reference[digestAt:]
+	} else if colonAt := strings.LastIndexByte(reference, ':'); colonAt > strings.LastIndexByte(reference, '/') {
+		repository, tag = reference[:colonAt], reference[colonAt+1:]
+	}
+	sum := sha256.Sum256([]byte(reference))
+	return DockerImage{
+		ID: "sha256:" + hex.EncodeToString(sum[:]), Repository: repository, Tag: tag,
+		Reference: reference, Size: size, CreatedAt: time.Now().AddDate(0, 0, -daysAgo).Format("2006-01-02"),
+	}
+}
+
 func (a *App) initDemoStates() {
 	a.demoStates["demo-prod-1"] = &demoState{
 		baseCPU: 24.5, baseRAM: 46.0, baseDisk: 52.4, online: true,
@@ -427,6 +453,13 @@ func (a *App) initDemoStates() {
 			{ID: "f6e5d4c3b2a1", Name: "web-frontend", Image: "nginx:1.27-alpine", State: "running", Status: "Up 14 days", Ports: "0.0.0.0:443->443/tcp"},
 			{ID: "9a8b7c6d5e4f", Name: "redis-cache", Image: "redis:7.4-alpine", State: "running", Status: "Up 14 days", Ports: "127.0.0.1:6379->6379/tcp"},
 			{ID: "3c4d5e6f7a8b", Name: "worker-cron", Image: "ghcr.io/acme/worker:2.4", State: "exited", Status: "Exited (0) 2 hours ago", Ports: ""},
+		},
+		images: []DockerImage{
+			demoDockerImage("ghcr.io/acme/gateway:2.4", "178MB", 2),
+			demoDockerImage("nginx:1.27-alpine", "54.2MB", 12),
+			demoDockerImage("redis:7.4-alpine", "41.8MB", 25),
+			demoDockerImage("ghcr.io/acme/worker:2.4", "162MB", 8),
+			demoDockerImage("alpine:3.21", "8.1MB", 60),
 		},
 		openPorts: []OpenPort{
 			{Proto: "tcp", Address: "0.0.0.0", Port: "22", Process: "sshd"},
@@ -457,6 +490,11 @@ func (a *App) initDemoStates() {
 		containers: []DockerContainer{
 			{ID: "db1122334455", Name: "pg-metrics", Image: "prometheuscommunity/postgres-exporter:latest", State: "running", Status: "Up 41 days", Ports: "127.0.0.1:9187->9187/tcp"},
 		},
+		images: []DockerImage{
+			demoDockerImage("prometheuscommunity/postgres-exporter:latest", "24.6MB", 9),
+			demoDockerImage("postgres:16-alpine", "247MB", 25),
+			demoDockerImage("busybox:1.37", "4.3MB", 80),
+		},
 		openPorts: []OpenPort{
 			{Proto: "tcp", Address: "0.0.0.0", Port: "22", Process: "sshd"},
 			{Proto: "tcp", Address: "10.0.0.12", Port: "5432", Process: "postgres"},
@@ -482,6 +520,11 @@ func (a *App) initDemoStates() {
 		containers: []DockerContainer{
 			{ID: "ed9988776655", Name: "uptime-kuma", Image: "louislam/uptime-kuma:1", State: "running", Status: "Up 5 days", Ports: "0.0.0.0:3001->3001/tcp"},
 			{ID: "ed5544332211", Name: "cloudflared", Image: "cloudflare/cloudflared:latest", State: "running", Status: "Up 5 days", Ports: ""},
+		},
+		images: []DockerImage{
+			demoDockerImage("louislam/uptime-kuma:1", "462MB", 3),
+			demoDockerImage("cloudflare/cloudflared:latest", "55.7MB", 14),
+			demoDockerImage("caddy:2-alpine", "48.2MB", 120),
 		},
 		openPorts: []OpenPort{
 			{Proto: "tcp", Address: "0.0.0.0", Port: "2222", Process: "sshd"},
@@ -1664,6 +1707,174 @@ func (a *App) KillProcess(serverID string, pid int, force bool) ActionResult {
 		return ActionResult{Success: false, Message: msg}
 	}
 	return ActionResult{Success: true, Message: fmt.Sprintf("PID %d terminated (SIG%s)", pid, sig)}
+}
+
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func dockerImageDate(value string) string {
+	value = strings.TrimSpace(value)
+	for _, layout := range []string{
+		"2006-01-02 15:04:05 -0700 MST",
+		"2006-01-02 15:04:05 -0700",
+		time.RFC3339Nano,
+	} {
+		if created, err := time.Parse(layout, value); err == nil {
+			return created.Format("2006-01-02")
+		}
+	}
+	if len(value) >= len("2006-01-02") {
+		if created, err := time.Parse("2006-01-02", value[:len("2006-01-02")]); err == nil {
+			return created.Format("2006-01-02")
+		}
+	}
+	return ""
+}
+
+func (a *App) GetDockerImages(serverID string) ([]DockerImage, error) {
+	cfg, ok := a.findServer(serverID)
+	if !ok {
+		return nil, errors.New("server not found")
+	}
+	if cfg.IsDemo {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		st := a.demoStates[serverID]
+		if st == nil || !st.online {
+			return nil, errors.New("server is offline")
+		}
+		images := make([]DockerImage, len(st.images))
+		copy(images, st.images)
+		return images, nil
+	}
+
+	const imageList = `docker image ls --no-trunc --format "{{.ID}}|{{.Repository}}|{{.Tag}}|{{.Size}}|{{.CreatedAt}}" 2>&1 || sudo -n docker image ls --no-trunc --format "{{.ID}}|{{.Repository}}|{{.Tag}}|{{.Size}}|{{.CreatedAt}}" 2>&1`
+	out, err := a.runSSHCommand(cfg, imageList)
+	if err != nil {
+		message := strings.TrimSpace(out)
+		if message == "" {
+			message = err.Error()
+		}
+		return nil, errors.New(message)
+	}
+
+	images := make([]DockerImage, 0)
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.SplitN(strings.TrimSpace(line), "|", 5)
+		if len(parts) != 5 {
+			continue
+		}
+		id, repository, tag, size := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]), strings.TrimSpace(parts[3])
+		createdAt := dockerImageDate(parts[4])
+		reference := repository
+		if tag != "<none>" {
+			reference += ":" + tag
+		} else if repository == "<none>" {
+			reference += ":<none>"
+		}
+		images = append(images, DockerImage{
+			ID: id, Repository: repository, Tag: tag, Reference: reference, Size: size, CreatedAt: createdAt,
+		})
+	}
+	return images, nil
+}
+
+func (a *App) PullDockerImage(serverID, imageReference string) ActionResult {
+	imageReference = strings.TrimSpace(imageReference)
+	if imageReference == "" || len(imageReference) > 255 || strings.ContainsAny(imageReference, "\x00\r\n") {
+		return ActionResult{Success: false, Message: "invalid image reference"}
+	}
+	cfg, ok := a.findServer(serverID)
+	if !ok {
+		return ActionResult{Success: false, Message: "server_not_found"}
+	}
+	if cfg.IsDemo {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		st := a.demoStates[serverID]
+		if st == nil || !st.online {
+			return ActionResult{Success: false, Message: "server is offline"}
+		}
+		for _, image := range st.images {
+			if image.Reference == imageReference {
+				return ActionResult{Success: true, Message: imageReference + " is up to date"}
+			}
+		}
+		st.images = append([]DockerImage{demoDockerImage(imageReference, "Unknown", 0)}, st.images...)
+		return ActionResult{Success: true, Message: imageReference + " pulled"}
+	}
+
+	quotedReference := shellSingleQuote(imageReference)
+	cmd := fmt.Sprintf("docker image pull %s 2>&1 || sudo -n docker image pull %s 2>&1", quotedReference, quotedReference)
+	out, err := a.runSSHCommand(cfg, cmd)
+	if err != nil {
+		message := strings.TrimSpace(out)
+		if message == "" {
+			message = err.Error()
+		}
+		return ActionResult{Success: false, Message: message}
+	}
+	message := strings.TrimSpace(out)
+	if message == "" {
+		message = imageReference + " pulled"
+	}
+	return ActionResult{Success: true, Message: message}
+}
+
+func (a *App) RemoveDockerImage(serverID, imageID, imageReference string) ActionResult {
+	if !validDockerImageID.MatchString(imageID) {
+		return ActionResult{Success: false, Message: "invalid image id"}
+	}
+	imageReference = strings.TrimSpace(imageReference)
+	if imageReference == "" || len(imageReference) > 255 || strings.ContainsAny(imageReference, "\x00\r\n") {
+		return ActionResult{Success: false, Message: "invalid image reference"}
+	}
+	cfg, ok := a.findServer(serverID)
+	if !ok {
+		return ActionResult{Success: false, Message: "server_not_found"}
+	}
+	if cfg.IsDemo {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		st := a.demoStates[serverID]
+		if st == nil || !st.online {
+			return ActionResult{Success: false, Message: "server is offline"}
+		}
+		for i, image := range st.images {
+			if image.ID != imageID || image.Reference != imageReference {
+				continue
+			}
+			for _, container := range st.containers {
+				if container.Image == image.Reference {
+					return ActionResult{Success: false, Message: "image is used by a container"}
+				}
+			}
+			st.images = append(st.images[:i], st.images[i+1:]...)
+			return ActionResult{Success: true, Message: image.Reference + " removed"}
+		}
+		return ActionResult{Success: false, Message: "image not found"}
+	}
+
+	removeTarget := imageReference
+	if imageReference == "<none>:<none>" {
+		removeTarget = imageID
+	}
+	quotedTarget := shellSingleQuote(removeTarget)
+	cmd := fmt.Sprintf("docker image rm %s 2>&1 || sudo -n docker image rm %s 2>&1", quotedTarget, quotedTarget)
+	out, err := a.runSSHCommand(cfg, cmd)
+	if err != nil {
+		message := strings.TrimSpace(out)
+		if message == "" {
+			message = err.Error()
+		}
+		return ActionResult{Success: false, Message: message}
+	}
+	message := strings.TrimSpace(out)
+	if message == "" {
+		message = imageReference + " removed"
+	}
+	return ActionResult{Success: true, Message: message}
 }
 
 func (a *App) ControlDocker(serverID, containerID, action string) ActionResult {
